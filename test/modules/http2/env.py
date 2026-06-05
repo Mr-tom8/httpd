@@ -37,7 +37,7 @@ class H2TestSetup(HttpdTestSetup):
                 log.error(f"compiling md_h2test failed: {p.stderr}")
                 raise Exception(f"compiling md_h2test failed: {p.stderr}")
 
-            module_dir = f"{local_dir}/mod_h1test/.libs"
+            module_dir = f"{local_dir}/mod_h2test/.libs"
 
         modules_conf = os.path.join(self.env.server_dir, 'conf/modules.conf')
         with open(modules_conf, 'a') as fd:

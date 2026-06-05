@@ -41,7 +41,7 @@ class H1TestSetup(HttpdTestSetup):
         modules_conf = os.path.join(self.env.server_dir, 'conf/modules.conf')
         with open(modules_conf, 'a') as fd:
             # load our test module which is not installed
-            fd.write(f"LoadModule h2test_module   \"{module_dir}/mod_h2test.so\"\n")
+            fd.write(f"LoadModule h1test_module   \"{module_dir}/mod_h1test.so\"\n")
 
     def _setup_data_1k_1m(self):
         s90 = "01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678\n"
