@@ -262,6 +262,12 @@ PROXY_DECLARE(char *)ap_proxy_canonenc_ex(apr_pool_t *p, const char *x, int len,
         reserved = "";
     }
 
+    if (len > (APR_SIZE_MAX - 1) / 3) {
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                      "ap_proxy_canonenc_ex: input length too large (%d), rejecting to avoid allocation overflow",
+                      len);
+        return NULL;
+    }
     y = apr_palloc(p, 3 * len + 1);
 
     for (i = 0, j = 0; i < len; i++, j++) {
@@ -1093,7 +1099,54 @@ PROXY_DECLARE(const char *) ap_proxy_cookie_reverse_map(request_rec *r,
     }
 
     if (newpath) {
-        ret = apr_palloc(r->pool, len + pdiff + ddiff + 1);
+        /* Compute required size safely, checking for overflow/underflow. */
+        apr_size_t need = (apr_size_t)len;
+        if (pdiff >= 0) {
+            if ((apr_size_t)pdiff > APR_SIZE_MAX - need) {
+                ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                              "ap_proxy_cookie: pdiff too large, rejecting to avoid allocation overflow (len=%zu, pdiff=%d)",
+                              (size_t)len, pdiff);
+                return NULL;
+            }
+            need += (apr_size_t)pdiff;
+        }
+        else {
+            apr_size_t neg = (apr_size_t)(-pdiff);
+            if (neg > need) {
+                ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                              "ap_proxy_cookie: pdiff underflow, rejecting (len=%zu, pdiff=%d)",
+                              (size_t)len, pdiff);
+                return NULL;
+            }
+            need -= neg;
+        }
+        if (ddiff >= 0) {
+            if ((apr_size_t)ddiff > APR_SIZE_MAX - need) {
+                ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                              "ap_proxy_cookie: ddiff too large, rejecting to avoid allocation overflow (len=%zu, ddiff=%d)",
+                              (size_t)len, ddiff);
+                return NULL;
+            }
+            need += (apr_size_t)ddiff;
+        }
+        else {
+            apr_size_t neg = (apr_size_t)(-ddiff);
+            if (neg > need) {
+                ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                              "ap_proxy_cookie: ddiff underflow, rejecting (len=%zu, ddiff=%d)",
+                              (size_t)len, ddiff);
+                return NULL;
+            }
+            need -= neg;
+        }
+        if (need > APR_SIZE_MAX - 1) {
+            ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                          "ap_proxy_cookie: required allocation too large (need=%zu), rejecting",
+                          (size_t)need);
+            return NULL;
+        }
+        need += 1; /* for trailing NUL */
+        ret = apr_palloc(r->pool, need);
         l1 = strlen(newpath);
         if (newdomain) {
             l2 = strlen(newdomain);
@@ -1119,7 +1172,35 @@ PROXY_DECLARE(const char *) ap_proxy_cookie_reverse_map(request_rec *r,
         }
     }
     else if (newdomain) {
-            ret = apr_palloc(r->pool, len + ddiff + 1);
+            /* Compute required size safely for len + ddiff + 1 */
+            apr_size_t need = (apr_size_t)len;
+            if (ddiff >= 0) {
+                if ((apr_size_t)ddiff > APR_SIZE_MAX - need) {
+                    ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                                  "ap_proxy_cookie: ddiff too large, rejecting to avoid allocation overflow (len=%zu, ddiff=%d)",
+                                  (size_t)len, ddiff);
+                    return NULL;
+                }
+                need += (apr_size_t)ddiff;
+            }
+            else {
+                apr_size_t neg = (apr_size_t)(-ddiff);
+                if (neg > need) {
+                    ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                                  "ap_proxy_cookie: ddiff underflow, rejecting (len=%zu, ddiff=%d)",
+                                  (size_t)len, ddiff);
+                    return NULL;
+                }
+                need -= neg;
+            }
+            if (need > APR_SIZE_MAX - 1) {
+                ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                              "ap_proxy_cookie: required allocation too large (need=%zu), rejecting",
+                              (size_t)need);
+                return NULL;
+            }
+            need += 1;
+            ret = apr_palloc(r->pool, need);
             l2 = strlen(newdomain);
             memcpy(ret, str, doffs);
             memcpy(ret + doffs, newdomain, l2);

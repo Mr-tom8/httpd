@@ -1818,7 +1818,14 @@ AP_DECLARE(char *) ap_escape_shell_cmd(apr_pool_t *p, const char *str)
     const unsigned char *s;
     apr_size_t len = strlen(str);
 
-    ap_assert(len <= (APR_SIZE_MAX - 1) / 2);
+    if (len > (APR_SIZE_MAX - 1) / 2) {
+        /* Prevent allocation overflow: log and return an empty string to
+         * preserve the non-NULL contract for callers. */
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                      "ap_escape_shell_cmd: input length too large (%zu), rejecting to avoid allocation overflow",
+                      (size_t)len);
+        return apr_pstrdup(p, "");
+    }
     cmd = apr_palloc(p, 2 * len + 1);
     d = (unsigned char *)cmd;
     s = (const unsigned char *)str;
@@ -2076,7 +2083,13 @@ AP_DECLARE(char *) ap_escape_path_segment_buffer(char *copy, const char *segment
 AP_DECLARE(char *) ap_escape_path_segment(apr_pool_t *p, const char *segment)
 {
     apr_size_t len = strlen(segment);
-    ap_assert(len <= (APR_SIZE_MAX - 1) / 3);
+    if (len > (APR_SIZE_MAX - 1) / 3) {
+        /* Prevent allocation overflow: log and return empty string. */
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                      "ap_escape_path_segment: input length too large (%zu), rejecting to avoid allocation overflow",
+                      (size_t)len);
+        return apr_pstrdup(p, "");
+    }
     return ap_escape_path_segment_buffer(apr_palloc(p, 3 * len + 1), segment);
 }
 
@@ -2092,7 +2105,13 @@ AP_DECLARE(char *) ap_os_escape_path(apr_pool_t *p, const char *path, int partia
     unsigned char *d;
     unsigned c;
 
-    ap_assert(len <= (APR_SIZE_MAX - 4) / 3);
+    if (len > (APR_SIZE_MAX - 4) / 3) {
+        /* Prevent allocation overflow: log and return empty string. */
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                      "ap_os_escape_path: input length too large (%zu), rejecting to avoid allocation overflow",
+                      (size_t)len);
+        return apr_pstrdup(p, "");
+    }
     copy = apr_palloc(p, 3 * len + 3 + 1);
     s = (const unsigned char *)path;
     d = (unsigned char *)copy;
@@ -2144,7 +2163,13 @@ AP_DECLARE(char *) ap_escape_urlencoded_buffer(char *copy, const char *buffer)
 AP_DECLARE(char *) ap_escape_urlencoded(apr_pool_t *p, const char *buffer)
 {
     apr_size_t len = strlen(buffer);
-    ap_assert(len <= (APR_SIZE_MAX - 1) / 3);
+    if (len > (APR_SIZE_MAX - 1) / 3) {
+        /* Prevent allocation overflow: log and return empty string. */
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                      "ap_escape_urlencoded: input length too large (%zu), rejecting to avoid allocation overflow",
+                      (size_t)len);
+        return apr_pstrdup(p, "");
+    }
     return ap_escape_urlencoded_buffer(apr_palloc(p, 3 * len + 1), buffer);
 }
 
@@ -2158,7 +2183,13 @@ AP_DECLARE(char *) ap_escape_html2(apr_pool_t *p, const char *s, int toasc)
     /* first, count the number of extra characters */
     for (i = 0, j = 0; s[i] != '\0'; i++) {
         if (i + j > APR_SIZE_MAX - 6) {
-            abort();
+            /* Input too large to safely escape. Log and return an empty
+             * allocated string to preserve the non-NULL contract and avoid
+             * providing truncated output which might be misleading. */
+            ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                          "ap_escape_html2: input too large to escape safely (processed=%zu, extra=%zu)",
+                          (size_t)i, (size_t)j);
+            return apr_pstrdup(p, "");
         }
         if (s[i] == '<' || s[i] == '>')
             j += 3;
@@ -2230,6 +2261,12 @@ AP_DECLARE(char *) ap_escape_logitem(apr_pool_t *p, const char *str)
     }
     
     /* Each escaped character needs up to 3 extra bytes (0 --> \x00) */
+    if (escapes > (APR_SIZE_MAX - length) / 3) {
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
+                      "ap_escape_logitem: input too large (length=%zu, escapes=%zu), rejecting to avoid allocation overflow",
+                      (size_t)length, (size_t)escapes);
+        return apr_pstrdup(p, "");
+    }
     ret = apr_palloc(p, length + 3 * escapes);
     d = (unsigned char *)ret;
     s = (const unsigned char *)str;
@@ -2373,9 +2410,15 @@ AP_DECLARE(char *) ap_make_full_path(apr_pool_t *a, const char *src1,
 
     len1 = strlen(src1);
     len2 = strlen(src2);
-     /* allocate +3 for '/' delimiter, trailing NULL and overallocate
-      * one extra byte to allow the caller to add a trailing '/'
-      */
+    /* allocate +3 for '/' delimiter, trailing NULL and overallocate
+     * one extra byte to allow the caller to add a trailing '/'
+     */
+    if (len1 > APR_SIZE_MAX - len2 - 3) {
+        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, a,
+                      "ap_make_full_path: combined path lengths too large (len1=%zu, len2=%zu), rejecting to avoid allocation overflow",
+                      (size_t)len1, (size_t)len2);
+        return apr_pstrdup(a, "");
+    }
     path = (char *)apr_palloc(a, len1 + len2 + 3);
     if (len1 == 0) {
         *path = '/';

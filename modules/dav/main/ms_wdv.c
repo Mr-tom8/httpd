@@ -91,7 +91,14 @@ static const char *mswdv_urlencode(request_rec *r, const char *str)
     char *output;
     char *op;
 
-    output = apr_palloc(r->pool, 3 * strlen(str) + 1);
+    apr_size_t slen = strlen(str);
+    if (slen > (APR_SIZE_MAX - 1) / 3) {
+        ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+                      "mswdv_urlencode: input length too large (%zu), rejecting to avoid allocation overflow",
+                      (size_t)slen);
+        return "";
+    }
+    output = apr_palloc(r->pool, 3 * slen + 1);
     op = output;
 
     for (ip = str; *ip; ip++) {
