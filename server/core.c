@@ -148,6 +148,55 @@ AP_DECLARE_DATA int ap_main_state = AP_SQ_MS_INITIAL_STARTUP;
 AP_DECLARE_DATA int ap_run_mode = AP_SQ_RM_UNKNOWN;
 AP_DECLARE_DATA int ap_config_generation = 0;
 
+/* Safe integer parsing with overflow detection.
+ * Replaces unsafe atoi() to prevent integer overflow attacks.
+ * Returns APR_SUCCESS if valid integer parsed, APR_EINVAL otherwise.
+ */
+static apr_status_t ap_parse_int(const char *str, int *result, int min_val, int max_val)
+{
+    char *endp;
+    long val;
+    apr_status_t status;
+
+    if (!str || !result) {
+        return APR_EINVAL;
+    }
+
+    /* Skip whitespace */
+    while (apr_isspace(*str)) {
+        str++;
+    }
+
+    if (*str == '\0') {
+        return APR_EINVAL;
+    }
+
+    errno = 0;
+    val = strtol(str, &endp, 10);
+    status = errno;
+
+    /* Check for conversion errors */
+    if (status != 0) {
+        return status; /* ERANGE or other errno value */
+    }
+
+    /* Check that entire string was consumed (except trailing whitespace) */
+    while (apr_isspace(*endp)) {
+        endp++;
+    }
+    if (*endp != '\0') {
+        return APR_EINVAL; /* Invalid characters in string */
+    }
+
+    /* Check range constraints */
+    if (val < min_val || val > max_val) {
+        return APR_ERANGE;
+    }
+
+    *result = (int)val;
+    return APR_SUCCESS;
+}
+
 typedef struct {
     apr_ipsubnet_t *subnet;
     struct ap_logconf log;
@@ -1733,12 +1782,17 @@ static const char *set_error_document(cmd_parms *cmd, void *conf_,
 {
     core_dir_config *conf = conf_;
     int error_number, index_number, idx500;
+    apr_status_t status;
     enum { MSG, LOCAL_PATH, REMOTE_PATH } what = MSG;
 
     /* 1st parameter should be a 3 digit number, which we recognize;
      * convert it into an array index
      */
-    error_number = atoi(errno_str);
+    status = ap_parse_int(errno_str, &error_number, 0, 599);
+    if (status != APR_SUCCESS) {
+        return apr_pstrcat(cmd->pool, "Invalid HTTP response code ",
+                           errno_str, NULL);
+    }
     idx500 = ap_index_of_response(HTTP_INTERNAL_SERVER_ERROR);
 
     if (error_number == HTTP_INTERNAL_SERVER_ERROR) {
@@ -3256,11 +3310,12 @@ static const char *server_hostname_port(cmd_parms *cmd, void *dummy, const char 
 
     portstr = ap_strchr_c(part, ':');
     if (portstr) {
+        apr_status_t status;
         cmd->server->server_hostname = apr_pstrndup(cmd->pool, part,
                                                     portstr - part);
         portstr++;
-        port = atoi(portstr);
-        if (port <= 0 || port >= 65536) { /* 65536 == 1<<16 */
+        status = ap_parse_int(portstr, &port, 1, 65535);
+        if (status != APR_SUCCESS) {
             return apr_pstrcat(cmd->temp_pool, "The port number \"", arg,
                           "\" is outside the appropriate range "
                           "(i.e., 1..65535).", NULL);
@@ -3353,12 +3408,19 @@ static const char *set_state_dir(cmd_parms *cmd, void *dummy, const char *arg)
 static const char *set_timeout(cmd_parms *cmd, void *dummy, const char *arg)
 {
     const char *err = ap_check_cmd_context(cmd, NOT_IN_DIR_CONTEXT);
+    int timeout_val;
+    apr_status_t status;
 
     if (err != NULL) {
         return err;
     }
 
-    cmd->server->timeout = apr_time_from_sec(atoi(arg));
+    status = ap_parse_int(arg, &timeout_val, 1, 86400); /* Allow 1 sec to 1 day */
+    if (status != APR_SUCCESS) {
+        return apr_pstrcat(cmd->temp_pool, "Timeout \"", arg,
+                          "\" must be a positive integer (in seconds)", NULL);
+    }
+    cmd->server->timeout = apr_time_from_sec(timeout_val);
     return NULL;
 }
 
@@ -3837,13 +3899,14 @@ static const char *set_limit_req_line(cmd_parms *cmd, void *dummy,
 {
     const char *err = ap_check_cmd_context(cmd, NOT_IN_DIR_CONTEXT);
     int lim;
+    apr_status_t status;
 
     if (err != NULL) {
         return err;
     }
 
-    lim = atoi(arg);
-    if (lim < 0) {
+    status = ap_parse_int(arg, &lim, 0, INT_MAX);
+    if (status != APR_SUCCESS) {
         return apr_pstrcat(cmd->temp_pool, "LimitRequestLine \"", arg,
                            "\" must be a non-negative integer", NULL);
     }
@@ -3857,13 +3920,14 @@ static const char *set_limit_req_fieldsize(cmd_parms *cmd, void *dummy,
 {
     const char *err = ap_check_cmd_context(cmd, NOT_IN_DIR_CONTEXT);
     int lim;
+    apr_status_t status;
 
     if (err != NULL) {
         return err;
     }
 
-    lim = atoi(arg);
-    if (lim < 0) {
+    status = ap_parse_int(arg, &lim, 0, INT_MAX);
+    if (status != APR_SUCCESS) {
         return apr_pstrcat(cmd->temp_pool, "LimitRequestFieldsize \"", arg,
                           "\" must be a non-negative integer",
                           NULL);
@@ -3878,13 +3942,14 @@ static const char *set_limit_req_fields(cmd_parms *cmd, void *dummy,
 {
     const char *err = ap_check_cmd_context(cmd, NOT_IN_DIR_CONTEXT);
     int lim;
+    apr_status_t status;
 
     if (err != NULL) {
         return err;
     }
 
-    lim = atoi(arg);
-    if (lim < 0) {
+    status = ap_parse_int(arg, &lim, 0, INT_MAX);
+    if (status != APR_SUCCESS) {
         return apr_pstrcat(cmd->temp_pool, "LimitRequestFields \"", arg,
                            "\" must be a non-negative integer (0 = no limit)",
                            NULL);
@@ -3931,6 +3996,7 @@ static const char *set_max_ranges(cmd_parms *cmd, void *conf_, const char *arg)
 {
     core_dir_config *conf = conf_;
     int val = 0;
+    apr_status_t status;
 
     if (!ap_cstr_casecmp(arg, "none")) {
         val = AP_MAXRANGES_NORANGES;
@@ -3942,8 +4008,8 @@ static const char *set_max_ranges(cmd_parms *cmd, void *conf_, const char *arg)
         val = AP_MAXRANGES_UNLIMITED;
     }
     else {
-        val = atoi(arg);
-        if (val <= 0)
+        status = ap_parse_int(arg, &val, 1, INT_MAX);
+        if (status != APR_SUCCESS)
             return "MaxRanges requires 'none', 'default', 'unlimited' or "
                    "a positive integer";
     }
@@ -3957,6 +4023,7 @@ static const char *set_max_overlaps(cmd_parms *cmd, void *conf_, const char *arg
 {
     core_dir_config *conf = conf_;
     int val = 0;
+    apr_status_t status;
 
     if (!ap_cstr_casecmp(arg, "none")) {
         val = AP_MAXRANGES_NORANGES;
@@ -3968,8 +4035,8 @@ static const char *set_max_overlaps(cmd_parms *cmd, void *conf_, const char *arg
         val = AP_MAXRANGES_UNLIMITED;
     }
     else {
-        val = atoi(arg);
-        if (val <= 0)
+        status = ap_parse_int(arg, &val, 1, INT_MAX);
+        if (status != APR_SUCCESS)
             return "MaxRangeOverlaps requires 'none', 'default', 'unlimited' or "
             "a positive integer";
     }
@@ -3983,6 +4050,7 @@ static const char *set_max_reversals(cmd_parms *cmd, void *conf_, const char *ar
 {
     core_dir_config *conf = conf_;
     int val = 0;
+    apr_status_t status;
 
     if (!ap_cstr_casecmp(arg, "none")) {
         val = AP_MAXRANGES_NORANGES;
@@ -3994,8 +4062,8 @@ static const char *set_max_reversals(cmd_parms *cmd, void *conf_, const char *ar
         val = AP_MAXRANGES_UNLIMITED;
     }
     else {
-        val = atoi(arg);
-        if (val <= 0)
+        status = ap_parse_int(arg, &val, 1, INT_MAX);
+        if (status != APR_SUCCESS)
             return "MaxRangeReversals requires 'none', 'default', 'unlimited' or "
             "a positive integer";
     }
@@ -4074,9 +4142,11 @@ static const char *set_recursion_limit(cmd_parms *cmd, void *dummy,
 {
     core_server_config *conf =
         ap_get_core_module_config(cmd->server->module_config);
-    int limit = atoi(arg1);
+    int limit;
+    apr_status_t status;
 
-    if (limit <= 0) {
+    status = ap_parse_int(arg1, &limit, 1, INT_MAX);
+    if (status != APR_SUCCESS) {
         return "The recursion limit must be greater than zero.";
     }
     if (limit < 4) {
@@ -4088,9 +4158,8 @@ static const char *set_recursion_limit(cmd_parms *cmd, void *dummy,
     conf->redirect_limit = limit;
 
     if (arg2) {
-        limit = atoi(arg2);
-
-        if (limit <= 0) {
+        status = ap_parse_int(arg2, &limit, 1, INT_MAX);
+        if (status != APR_SUCCESS) {
             return "The recursion limit must be greater than zero.";
         }
         if (limit < 4) {
