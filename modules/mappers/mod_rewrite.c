@@ -723,12 +723,7 @@ static char *escape_backref(apr_pool_t *p, const char *path,
                             int flags)
 {
     apr_size_t plen = strlen(path);
-    if (plen > (APR_SIZE_MAX - 1) / 3) {
-        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
-                      "escape_backref: input length too large (%zu), rejecting to avoid allocation overflow",
-                      (size_t)plen);
-        return apr_pstrdup(p, "");
-    }
+    ap_assert(plen <= (APR_SIZE_MAX - 1) / 3);
     char *copy = apr_palloc(p, 3 * plen + 1);
     const unsigned char *s = (const unsigned char *)path;
     unsigned char *d = (unsigned char *)copy;

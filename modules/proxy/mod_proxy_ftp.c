@@ -148,12 +148,7 @@ static const char *ftp_escape_globbingchars(apr_pool_t *p, const char *path, pro
     }
 
     apr_size_t plen = strlen(path);
-    if (plen > (APR_SIZE_MAX - sizeof("")) / 2) {
-        ap_log_perror(APLOG_MARK, APLOG_ERR, 0, p,
-                      "ftp_escape_globbingchars: input length too large (%zu), rejecting to avoid allocation overflow",
-                      (size_t)plen);
-        return apr_pstrdup(p, path);
-    }
+    ap_assert(plen <= (APR_SIZE_MAX - sizeof("")) / 2);
     ret = apr_palloc(p, 2 * plen + sizeof(""));
     for (d = ret; *path; ++path) {
         if (strchr(FTP_GLOBBING_CHARS, *path) != NULL)
