@@ -147,7 +147,9 @@ static const char *ftp_escape_globbingchars(apr_pool_t *p, const char *path, pro
         return path;
     }
 
-    ret = apr_palloc(p, 2*strlen(path)+sizeof(""));
+    apr_size_t plen = strlen(path);
+    ap_assert(plen <= (APR_SIZE_MAX - sizeof("")) / 2);
+    ret = apr_palloc(p, 2 * plen + sizeof(""));
     for (d = ret; *path; ++path) {
         if (strchr(FTP_GLOBBING_CHARS, *path) != NULL)
             *d++ = '\\';
