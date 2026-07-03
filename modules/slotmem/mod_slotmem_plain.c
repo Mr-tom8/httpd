@@ -38,6 +38,33 @@ struct ap_slotmem_instance_t {
 static struct ap_slotmem_instance_t *globallistmem = NULL;
 static apr_pool_t *gpool = NULL;
 
+static apr_status_t slotmem_layout_sizes(apr_size_t item_size,
+                                         unsigned int item_num,
+                                         apr_size_t *basesize,
+                                         apr_size_t *totalsize)
+{
+    apr_size_t slotdata;
+    apr_size_t total;
+
+    if (item_num && item_size > APR_SIZE_MAX / item_num) {
+        return APR_EINVAL;
+    }
+    slotdata = item_size * item_num;
+
+    if (APR_SIZE_MAX - slotdata < item_num) {
+        return APR_EINVAL;
+    }
+    total = slotdata + item_num;
+
+    if (basesize) {
+        *basesize = slotdata;
+    }
+    if (totalsize) {
+        *totalsize = total;
+    }
+    return APR_SUCCESS;
+}
+
 static apr_status_t slotmem_do(ap_slotmem_instance_t *mem, ap_slotmem_callback_fn_t *func, void *data, apr_pool_t *pool)
 {
     unsigned int i;
@@ -67,7 +94,9 @@ static apr_status_t slotmem_create(ap_slotmem_instance_t **new, const char *name
 {
     ap_slotmem_instance_t *res;
     ap_slotmem_instance_t *next = globallistmem;
-    apr_size_t basesize = (item_size * item_num);
+    apr_size_t basesize;
+    apr_size_t alloc_size;
+    apr_status_t rv;
 
     const char *fname;
 
@@ -95,9 +124,14 @@ static apr_status_t slotmem_create(ap_slotmem_instance_t **new, const char *name
     else
         fname = "anonymous";
 
+    rv = slotmem_layout_sizes(item_size, item_num, &basesize, &alloc_size);
+    if (rv != APR_SUCCESS) {
+        return rv;
+    }
+
     /* create the memory using the gpool */
     res = (ap_slotmem_instance_t *) apr_pcalloc(gpool, sizeof(ap_slotmem_instance_t));
-    res->base = apr_pcalloc(gpool, basesize + (item_num * sizeof(char)));
+    res->base = apr_pcalloc(gpool, alloc_size);
     if (!res->base)
         return APR_ENOSHMAVAIL;
 
@@ -172,11 +206,13 @@ static apr_status_t slotmem_get(ap_slotmem_instance_t *slot, unsigned int id, un
     if (!slot) {
         return APR_ENOSHMAVAIL;
     }
-
-    inuse = slot->inuse + id;
     if (id >= slot->num) {
         return APR_EINVAL;
     }
+    if (dest_len > slot->size || (dest_len && !dest)) {
+        return APR_EINVAL;
+    }
+    inuse = slot->inuse + id;
     if (AP_SLOTMEM_IS_PREGRAB(slot) && !*inuse) {
         return APR_NOTFOUND;
     }
@@ -185,7 +221,9 @@ static apr_status_t slotmem_get(ap_slotmem_instance_t *slot, unsigned int id, un
         return ret;
     }
     *inuse=1;
-    memcpy(dest, ptr, dest_len); /* bounds check? */
+    if (dest_len) {
+        memcpy(dest, ptr, dest_len);
+    }
     return APR_SUCCESS;
 }
 
@@ -198,11 +236,13 @@ static apr_status_t slotmem_put(ap_slotmem_instance_t *slot, unsigned int id, un
     if (!slot) {
         return APR_ENOSHMAVAIL;
     }
-
-    inuse = slot->inuse + id;
     if (id >= slot->num) {
         return APR_EINVAL;
     }
+    if (src_len > slot->size || (src_len && !src)) {
+        return APR_EINVAL;
+    }
+    inuse = slot->inuse + id;
     if (AP_SLOTMEM_IS_PREGRAB(slot) && !*inuse) {
         return APR_NOTFOUND;
     }
@@ -211,7 +251,9 @@ static apr_status_t slotmem_put(ap_slotmem_instance_t *slot, unsigned int id, un
         return ret;
     }
     *inuse=1;
-    memcpy(ptr, src, src_len); /* bounds check? */
+    if (src_len) {
+        memcpy(ptr, src, src_len);
+    }
     return APR_SUCCESS;
 }
 
